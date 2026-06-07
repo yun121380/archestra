@@ -2,6 +2,7 @@ import type {
   SupportedProvider,
   SupportedProviderDiscriminator,
 } from "@archestra/shared";
+import type { EmbeddingError } from "@/types/kb-document";
 import { AzureEmbeddingError, callAzureEmbedding } from "./azure";
 import { callGeminiEmbedding, GeminiEmbeddingError } from "./gemini";
 import { callOpenAIEmbedding, OpenAIEmbeddingError } from "./openai";
@@ -93,4 +94,63 @@ export function getEmbeddingRetryDelayMs(
   }
 
   return fallbackDelayMs;
+}
+
+export function classifyEmbeddingError(error: unknown): EmbeddingError {
+  const message = getErrorMessage(error);
+  const status = getEmbeddingErrorStatus(error);
+
+  if (/dimension|vector\(\d+\)|embedding_\d+/i.test(message)) {
+    return "dimension_mismatch";
+  }
+
+  if (/image inputs?|multimodal|unsupported input|not support/i.test(message)) {
+    return "unsupported_input";
+  }
+
+  if (
+    /model .*not found|model .*does not exist|deployment .*not found/i.test(
+      message,
+    )
+  ) {
+    return "model_not_found";
+  }
+
+  if (status === 429 || /rate limit|too many requests/i.test(message)) {
+    return "rate_limit";
+  }
+
+  if (status === 401 || status === 403) {
+    return "api_key";
+  }
+
+  if (status === 404) {
+    return "model_not_found";
+  }
+
+  if (status !== undefined && status >= 500) {
+    return "server_error";
+  }
+
+  return "unknown";
+}
+
+function getEmbeddingErrorStatus(error: unknown): number | undefined {
+  if (
+    error instanceof AzureEmbeddingError ||
+    error instanceof GeminiEmbeddingError ||
+    error instanceof OpenAIEmbeddingError
+  ) {
+    return error.status;
+  }
+
+  const status = (error as { status?: unknown })?.status;
+  if (typeof status === "number") return status;
+
+  const statusCode = (error as { statusCode?: unknown })?.statusCode;
+  return typeof statusCode === "number" ? statusCode : undefined;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

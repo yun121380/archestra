@@ -1,6 +1,48 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const knowledgeFilesMock = vi.hoisted(() => {
+  const createFile = (overrides: Record<string, unknown> = {}) => ({
+    id: "file-1",
+    connectorId: "connector-1",
+    originalName: "runbook.md",
+    mimeType: "text/markdown",
+    fileSize: 42,
+    contentHash: "hash",
+    createdAt: new Date("2026-01-01T00:00:00Z").toISOString(),
+    processingStatus: "completed",
+    processingError: null,
+    embeddingStatus: "completed",
+    embeddingError: null,
+    visibility: "personal",
+    teamIds: [],
+    assignedAgents: [
+      { id: "agent-1", name: "Support", agentType: "agent" },
+      {
+        id: "gateway-1",
+        name: "My Gateway",
+        agentType: "mcp_gateway",
+      },
+      {
+        id: "agent-2",
+        name: "Hidden Assistant",
+        agentType: "agent",
+      },
+      {
+        id: "gateway-2",
+        name: "Hidden Gateway",
+        agentType: "mcp_gateway",
+      },
+    ],
+    ...overrides,
+  });
+
+  return {
+    createFile,
+    files: [] as ReturnType<typeof createFile>[],
+  };
+});
 
 beforeAll(() => {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -8,6 +50,10 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   };
+});
+
+beforeEach(() => {
+  knowledgeFilesMock.files = [knowledgeFilesMock.createFile()];
 });
 
 vi.mock("@/app/knowledge/_parts/knowledge-page-layout", () => ({
@@ -40,44 +86,11 @@ vi.mock("@/lib/knowledge/knowledge-files.query", () => ({
   useDeleteKnowledgeFile: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useKnowledgeFilesPaginated: () => ({
     data: {
-      data: [
-        {
-          id: "file-1",
-          connectorId: "connector-1",
-          originalName: "runbook.md",
-          mimeType: "text/markdown",
-          fileSize: 42,
-          contentHash: "hash",
-          createdAt: new Date("2026-01-01T00:00:00Z").toISOString(),
-          processingStatus: "completed",
-          processingError: null,
-          embeddingStatus: "completed",
-          visibility: "personal",
-          teamIds: [],
-          assignedAgents: [
-            { id: "agent-1", name: "Support", agentType: "agent" },
-            {
-              id: "gateway-1",
-              name: "My Gateway",
-              agentType: "mcp_gateway",
-            },
-            {
-              id: "agent-2",
-              name: "Hidden Assistant",
-              agentType: "agent",
-            },
-            {
-              id: "gateway-2",
-              name: "Hidden Gateway",
-              agentType: "mcp_gateway",
-            },
-          ],
-        },
-      ],
+      data: knowledgeFilesMock.files,
       pagination: {
         currentPage: 1,
         limit: 20,
-        total: 1,
+        total: knowledgeFilesMock.files.length,
         totalPages: 1,
         hasNext: false,
         hasPrev: false,
@@ -133,6 +146,41 @@ describe("KnowledgeFilesPage", () => {
     expect(
       screen.getByRole("button", { name: "Download" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows failed knowledge file status reasons in tooltips", async () => {
+    const user = userEvent.setup();
+    knowledgeFilesMock.files = [
+      knowledgeFilesMock.createFile({
+        id: "file-processing-failed",
+        originalName: "broken.pdf",
+        processingStatus: "failed",
+        processingError: "Unable to extract text from the file.",
+        embeddingStatus: "pending",
+      }),
+      knowledgeFilesMock.createFile({
+        id: "file-embedding-failed",
+        originalName: "indexed.md",
+        embeddingStatus: "failed",
+        embeddingError: "dimension_mismatch",
+        assignedAgents: [],
+      }),
+    ];
+
+    render(<KnowledgeFilesPage />);
+
+    const failedBadges = screen.getAllByText("Failed");
+    await user.hover(failedBadges[0]);
+    expect(
+      await screen.findAllByText("Unable to extract text from the file."),
+    ).not.toHaveLength(0);
+
+    await user.hover(failedBadges[1]);
+    expect(
+      await screen.findAllByText(
+        "Embedding dimensions do not match the configured vector index. Check the embedding model dimensions.",
+      ),
+    ).not.toHaveLength(0);
   });
 
   it("opens the upload dialog from the create button", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@/test";
 import {
   AzureEmbeddingError,
+  classifyEmbeddingError,
   GeminiEmbeddingError,
   getEmbeddingRetryDelayMs,
   isRetryableEmbeddingError,
@@ -59,5 +60,37 @@ describe("getEmbeddingRetryDelayMs", () => {
     expect(
       getEmbeddingRetryDelayMs(new OpenAIEmbeddingError(429, "rate"), 2_000),
     ).toBe(2_000);
+  });
+});
+
+describe("classifyEmbeddingError", () => {
+  test("maps provider status codes to stable error classes", () => {
+    expect(classifyEmbeddingError(new OpenAIEmbeddingError(429, "rate"))).toBe(
+      "rate_limit",
+    );
+    expect(
+      classifyEmbeddingError(new AzureEmbeddingError(401, "unauthorized")),
+    ).toBe("api_key");
+    expect(
+      classifyEmbeddingError(new GeminiEmbeddingError(404, "model missing")),
+    ).toBe("model_not_found");
+    expect(classifyEmbeddingError(new OpenAIEmbeddingError(503, "down"))).toBe(
+      "server_error",
+    );
+  });
+
+  test("detects dimension and unsupported input failures from messages", () => {
+    expect(
+      classifyEmbeddingError(
+        new Error("expected 1536 dimensions, not 3072 for vector(1536)"),
+      ),
+    ).toBe("dimension_mismatch");
+    expect(
+      classifyEmbeddingError(
+        new Error(
+          "OpenAI-compatible embedding APIs do not support image inputs",
+        ),
+      ),
+    ).toBe("unsupported_input");
   });
 });
